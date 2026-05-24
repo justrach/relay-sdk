@@ -24,13 +24,15 @@
     "dist",
     "openapi/relay.yaml",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "scripts"
   ],
   "scripts": {
     "codegen": "openapi-ts",
     "build": "bun run codegen && tsup",
     "typecheck": "tsc --noEmit",
-    "prepublishOnly": "bun run build"
+    "prepublishOnly": "bun run build",
+    "postinstall": "node scripts/postinstall.mjs"
   },
   "keywords": [
     "relay",

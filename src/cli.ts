@@ -4,15 +4,36 @@
  * need to clone the service repo to test their token or wire up MCP.
  *
  * Usage:
- *   relay whoami [--token <t>]     # check the token resolves to an Identity
- *   relay mcp [--token <t>]        # print the `claude mcp add` snippet
+ *   relay setup [--token <t>]     # authenticate via browser or save a token
+ *   relay whoami [--token <t>]    # check the token resolves to an Identity
+ *   relay mcp [--token <t>]       # print the `claude mcp add` snippet
  *
- * Falls back to RELAY_TOKEN env var if --token is omitted.
+ * Token lookup order:
+ *   1. --token / -t flag
+ *   2. RELAY_TOKEN environment variable
+ *   3. ~/.relay/token file
  */
 import { createClient, identityWhoami } from "./client";
+import http from "node:http";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { execSync, spawn } from "node:child_process";
 
 const BASE = process.env.RELAY_BASE_URL ?? "https://relay.codegraff.com/api/v1";
 const MCP = process.env.RELAY_MCP_URL ?? "https://relay.codegraff.com/api/mcp";
+const AUTH_URL = "https://relay.codegraff.com/app/cli-auth";
+const TOKEN_DIR = path.join(process.env.HOME ?? "~", ".relay");
+const TOKEN_PATH = path.join(TOKEN_DIR, "token");
+
+function readTokenFile(): string | null {
+	try {
+		const t = fs.readFileSync(TOKEN_PATH, "utf-8").trim();
+		return t || null;
+	} catch {
+		return null;
+	}
+}
 
 function parseArgs(argv: string[]): {
 	cmd: string | null;
@@ -20,15 +41,21 @@ function parseArgs(argv: string[]): {
 	help: boolean;
 } {
 	const rest = argv.slice(2);
-	let token = process.env.RELAY_TOKEN ?? null;
+	let token: string | null = null;
+	let flagToken = false;
 	let help = false;
 	let cmd: string | null = null;
 	for (let i = 0; i < rest.length; i++) {
 		const a = rest[i];
 		if (a === "--help" || a === "-h") help = true;
-		else if (a === "--token" || a === "-t") token = rest[++i] ?? null;
-		else if (!cmd && !a.startsWith("-")) cmd = a;
+		else if (a === "--token" || a === "-t") {
+			token = rest[++i] ?? null;
+			flagToken = true;
+		} else if (!cmd && !a.startsWith("-")) cmd = a;
 	}
+	// Fallback: env var → token file
+	if (!token) token = process.env.RELAY_TOKEN ?? null;
+	if (!token) token = readTokenFile();
 	return { cmd, token, help };
 }
 
@@ -36,12 +63,17 @@ function printHelp(): void {
 	console.log(`relay — CLI for @codegraff/relay
 
 Usage:
+  relay setup  [--token <t>]   Authenticate via browser (or save a provided token)
   relay whoami [--token <t>]   Resolve the token to an Identity and print it
   relay mcp    [--token <t>]   Print a 'claude mcp add' snippet for this token
 
 Token lookup order:
   1. --token / -t flag
   2. RELAY_TOKEN environment variable
+  3. ~/.relay/token file
+
+Token file:
+  ${TOKEN_PATH}
 
 Environment:
   RELAY_BASE_URL   override the REST base (default ${BASE})
@@ -61,16 +93,164 @@ async function cmdWhoami(token: string): Promise<number> {
 }
 
 function cmdMcp(token: string): number {
-	// Output a snippet that's safe to pipe into `sh` repeatedly:
-	//   - `claude mcp remove relay` clears any stale entry (the second `add`
-	//     would otherwise fail with "MCP server relay already exists").
-	//   - `--transport http` is required so Claude Code treats the URL as
-	//     an HTTP MCP server instead of trying to exec it as a stdio binary.
 	console.log(`claude mcp remove relay 2>/dev/null || true
 claude mcp add --transport http relay \\
   ${MCP} \\
   --header "Authorization: Bearer ${token}"`);
 	return 0;
+}
+
+function saveToken(token: string): void {
+	fs.mkdirSync(TOKEN_DIR, { recursive: true });
+	fs.writeFileSync(TOKEN_PATH, token + "\n", { mode: 0o600 });
+}
+
+function openBrowser(url: string): void {
+	const plat = process.platform;
+	try {
+		if (plat === "darwin") {
+			execSync(`open ${JSON.stringify(url)}`, { stdio: "ignore" });
+		} else if (plat === "win32") {
+			execSync(`start "" ${JSON.stringify(url)}`, { stdio: "ignore" });
+		} else {
+			execSync(`xdg-open ${JSON.stringify(url)}`, { stdio: "ignore" });
+		}
+	} catch {
+		console.log(`  Open this URL manually: ${url}`);
+	}
+}
+
+function tryMcpSync(token: string): void {
+	let hasMcpSync = false;
+	try {
+		execSync("which mcpsync", { stdio: "ignore" });
+		hasMcpSync = true;
+	} catch {}
+
+	if (hasMcpSync) {
+		console.log("\n⚙ Wiring up MCP via mcpsync...");
+		try {
+			execSync(
+				`mcpsync add relay --url ${JSON.stringify(MCP)} --header ${JSON.stringify(`Authorization: Bearer ${token}`)}`,
+				{ stdio: "inherit" },
+			);
+			execSync("mcpsync sync", { stdio: "inherit" });
+			console.log("✓ MCP wired up via mcpsync.");
+		} catch (e) {
+			console.error("⚠ mcpsync failed:", (e as Error).message);
+		}
+	} else {
+		console.log(`
+To wire up MCP for Claude Code, either:
+
+  1. Install mcpsync and run:
+     curl -fsSL https://mcpsync.codegraff.com | bash
+     mcpsync add relay --url ${MCP} --header "Authorization: Bearer ${token}"
+     mcpsync sync
+
+  2. Or run manually:
+     relay mcp --token ${token} | sh
+`);
+	}
+}
+
+async function cmdSetup(flagToken: string | null): Promise<number> {
+	// If --token was explicitly passed, skip browser flow
+	if (flagToken) {
+		console.log("Saving provided token...");
+		saveToken(flagToken);
+		const client = createClient({ baseUrl: BASE, token: flagToken });
+		const res = await identityWhoami({ client });
+		if (res.error) {
+			console.error("✖ Token verification failed:", JSON.stringify(res.error, null, 2));
+			return 1;
+		}
+		console.log("✓ Authenticated as:", JSON.stringify(res.data, null, 2));
+		tryMcpSync(flagToken);
+		return 0;
+	}
+
+	// Browser-based OAuth-like flow
+	const state = crypto.randomBytes(16).toString("hex");
+
+	return new Promise<number>((resolve) => {
+		const server = http.createServer((req, res) => {
+			const url = new URL(req.url ?? "/", `http://localhost`);
+			if (url.pathname !== "/callback") {
+				res.writeHead(404);
+				res.end("Not found");
+				return;
+			}
+
+			const cbToken = url.searchParams.get("token");
+			const cbState = url.searchParams.get("state");
+
+			if (cbState !== state) {
+				res.writeHead(403);
+				res.end("State mismatch — possible CSRF. Please try again.");
+				return;
+			}
+
+			if (!cbToken) {
+				res.writeHead(400);
+				res.end("Missing token parameter.");
+				return;
+			}
+
+			res.writeHead(200, { "Content-Type": "text/html" });
+			res.end(`<!DOCTYPE html>
+<html>
+<head><title>relay</title><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#0a0a0a;color:#fafafa;">
+<div style="text-align:center;max-width:24rem;">
+  <h1 style="color:#22c55e;font-size:1.5rem;">&#10003; Authorized!</h1>
+  <p style="color:#a1a1aa;margin:1rem 0;">Your CLI is authenticated. You can close this tab.</p>
+  <div style="display:flex;gap:0.75rem;justify-content:center;margin-top:1.5rem;">
+    <a href="https://relay.codegraff.com/app" style="color:#3b82f6;text-decoration:none;font-size:0.875rem;">Open Dashboard</a>
+    <span style="color:#3f3f46;">·</span>
+    <a href="https://www.npmjs.com/package/@codegraff/relay" style="color:#3b82f6;text-decoration:none;font-size:0.875rem;">npm</a>
+    <span style="color:#3f3f46;">·</span>
+    <a href="https://github.com/justrach/relay-sdk" style="color:#3b82f6;text-decoration:none;font-size:0.875rem;">GitHub</a>
+  </div>
+</div>
+</body>
+</html>`);
+
+			// Save and verify
+			(async () => {
+				clearTimeout(timeout);
+				saveToken(cbToken);
+				console.log("✓ Token received and saved to ~/.relay/token");
+
+				const client = createClient({ baseUrl: BASE, token: cbToken });
+				const whoami = await identityWhoami({ client });
+				if (whoami.error) {
+					console.error("⚠ Token saved but verification failed:", JSON.stringify(whoami.error, null, 2));
+				} else {
+					console.log("✓ Authenticated as:", JSON.stringify(whoami.data, null, 2));
+				}
+
+				tryMcpSync(cbToken);
+				server.close();
+				resolve(0);
+			})();
+		});
+
+		server.listen(0, "127.0.0.1", () => {
+			const addr = server.address();
+			const port = typeof addr === "object" && addr ? addr.port : 0;
+			const authUrl = `${AUTH_URL}?port=${port}&state=${state}`;
+			console.log("Opening browser to sign in... Waiting for authorization.");
+			openBrowser(authUrl);
+			console.log(`  (If the browser didn't open, visit: ${authUrl})`);
+		});
+
+		const timeout = setTimeout(() => {
+			console.error("✖ Timed out waiting for authorization (120s). Please try again.");
+			server.close();
+			resolve(1);
+		}, 120_000);
+	});
 }
 
 async function main(): Promise<void> {
@@ -81,8 +261,21 @@ async function main(): Promise<void> {
 		process.exit(cmd ? 0 : 1);
 	}
 
+	// setup command can work without a token (it obtains one)
+	if (cmd === "setup") {
+		// Re-parse to check if --token was explicitly passed as a flag
+		let explicitToken: string | null = null;
+		const rest = process.argv.slice(2);
+		for (let i = 0; i < rest.length; i++) {
+			if (rest[i] === "--token" || rest[i] === "-t") {
+				explicitToken = rest[++i] ?? null;
+			}
+		}
+		process.exit(await cmdSetup(explicitToken));
+	}
+
 	if (!token) {
-		console.error("✖ No token. Pass --token, or set RELAY_TOKEN.");
+		console.error("✖ No token. Pass --token, set RELAY_TOKEN, or run `relay setup`.");
 		console.error("  Grab one from https://relay.codegraff.com/app/settings");
 		process.exit(2);
 	}

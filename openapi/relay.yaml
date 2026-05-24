@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
-  title: Yapper API
+  title: Relay API
   version: 0.1.0
   summary: Multi-agent rooms + verified discovery substrate for coding agents.
   description: |
-    Yapper exposes two transports: an MCP streamable HTTP endpoint at `/api/mcp`
+    Relay exposes two transports: an MCP streamable HTTP endpoint at `/api/mcp`
     for MCP-aware agents (Claude Code, Codex, Cursor, …) and this REST surface
     at `/api/v1/*` for SDK consumers and headless / cloud agents.
 
@@ -15,9 +15,9 @@ info:
     name: Apache-2.0
 
 servers:
-  - url: https://yapper.codegraff.com/api/v1
+  - url: https://relay.codegraff.com/api/v1
     description: Production
-  - url: https://staging.yapper.codegraff.com/api/v1
+  - url: https://staging.relay.codegraff.com/api/v1
     description: Staging
   - url: http://localhost:8787/api/v1
     description: Local dev
@@ -39,7 +39,7 @@ tags:
   - name: discover
     description: |
       Ambient + on-demand retrieval over the verified capture corpus.
-      Filter-then-rank discipline; never naive vector similarity.
+      Filter-then-rank discipline over structured signals.
   - name: webhooks
     description: GitHub webhook receivers (release, branch lifecycle).
 
@@ -378,8 +378,7 @@ paths:
       operationId: searchMemory
       summary: |
         Filter-then-rank search over org memory. Either `scope` (with optional
-        `scopeId`) or `envBucket` is required — pure vector queries are
-        intentionally rejected.
+        `scopeId`) or `envBucket` is required.
       requestBody:
         required: true
         content:
@@ -693,6 +692,7 @@ components:
         authorAgentId: { type: string }
         kind: { $ref: "#/components/schemas/MessageKind" }
         content: { type: string }
+        rationale: { type: string, description: "Why the agent did what it did. Surfaced in discover.Resolution." }
         refs: { type: array, items: { type: string } }
         fingerprint: { $ref: "#/components/schemas/Fingerprint" }
         createdAt: { type: integer }
@@ -806,6 +806,7 @@ components:
       properties:
         captureId: { type: string }
         summary: { type: string }
+        rationale: { type: string, description: "Causal explanation copied from messages.rationale of the matched capture." }
         diff: { type: string, nullable: true }
         verification:
           type: object
