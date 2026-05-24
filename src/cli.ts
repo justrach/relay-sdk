@@ -4,16 +4,18 @@
  * need to clone the service repo to test their token or wire up MCP.
  *
  * Usage:
- *   relay setup [--token <t>]     # authenticate via browser or save a token
- *   relay whoami [--token <t>]    # check the token resolves to an Identity
- *   relay mcp [--token <t>]       # print the `claude mcp add` snippet
+ *   relay setup  [--token <t>]     # authenticate via browser or save a token
+ *   relay whoami [--token <t>]     # check the token resolves to an Identity
+ *   relay mcp    [--token <t>]     # print the `claude mcp add` snippet
+ *   relay logout                   # delete token and revoke agent
+ *   relay doctor                   # run diagnostics
  *
  * Token lookup order:
  *   1. --token / -t flag
  *   2. RELAY_TOKEN environment variable
  *   3. ~/.relay/token file
  */
-import { createClient, identityWhoami } from "./client";
+import { createClient, identityWhoami, revokeAgent } from "./client";
 import http from "node:http";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -30,6 +32,21 @@ function readTokenFile(): string | null {
 	try {
 		const t = fs.readFileSync(TOKEN_PATH, "utf-8").trim();
 		return t || null;
+	} catch {
+		return null;
+	}
+}
+
+/** Decode a JWT payload without any dependency — just base64url decode the middle segment. */
+function decodeJwtPayload(token: string): Record<string, unknown> | null {
+	try {
+		const parts = token.split(".");
+		if (parts.length !== 3) return null;
+		const seg = parts[1];
+		// base64url → base64
+		const b64 = seg.replace(/-/g, "+").replace(/_/g, "/");
+		const json = Buffer.from(b64, "base64").toString("utf-8");
+		return JSON.parse(json);
 	} catch {
 		return null;
 	}
@@ -66,6 +83,8 @@ Usage:
   relay setup  [--token <t>]   Authenticate via browser (or save a provided token)
   relay whoami [--token <t>]   Resolve the token to an Identity and print it
   relay mcp    [--token <t>]   Print a 'claude mcp add' snippet for this token
+  relay logout                 Delete token and revoke the agent
+  relay doctor                 Run diagnostics and check configuration
 
 Token lookup order:
   1. --token / -t flag
@@ -93,11 +112,119 @@ async function cmdWhoami(token: string): Promise<number> {
 }
 
 function cmdMcp(token: string): number {
-	console.log(`claude mcp remove relay 2>/dev/null || true
+	const hasTokenFile = readTokenFile() !== null;
+	if (hasTokenFile) {
+		console.log(`export RELAY_TOKEN=$(cat ~/.relay/token)
+claude mcp remove relay 2>/dev/null || true
+claude mcp add --transport http relay \\
+  ${MCP} \\
+  --header "Authorization: Bearer $RELAY_TOKEN"`);
+	} else {
+		console.log(`claude mcp remove relay 2>/dev/null || true
 claude mcp add --transport http relay \\
   ${MCP} \\
   --header "Authorization: Bearer ${token}"`);
+	}
 	return 0;
+}
+
+async function cmdLogout(): Promise<number> {
+	const token = readTokenFile();
+	let revoked = false;
+
+	if (token) {
+		// Try to revoke the agent via API
+		const payload = decodeJwtPayload(token);
+		const agentId = payload?.sub as string | undefined;
+		if (agentId) {
+			try {
+				const client = createClient({ baseUrl: BASE, token });
+				const res = await revokeAgent({ client, path: { agentId } });
+				if (!res.error) revoked = true;
+			} catch {
+				// revoke failed — continue with deletion
+			}
+		}
+	}
+
+	// Delete token file
+	try {
+		fs.unlinkSync(TOKEN_PATH);
+	} catch {
+		// file didn't exist — that's fine
+	}
+
+	if (revoked) {
+		console.log("✓ Token deleted. Agent revoked.");
+	} else {
+		console.log("✓ Token deleted.");
+	}
+	return 0;
+}
+
+async function cmdDoctor(): Promise<number> {
+	let allPass = true;
+	const check = (pass: boolean, label: string) => {
+		console.log(`  ${pass ? "✓" : "✖"} ${label}`);
+		if (!pass) allPass = false;
+	};
+
+	console.log("relay doctor\n");
+
+	// 1. Token file exists
+	const token = readTokenFile();
+	check(token !== null, "~/.relay/token exists and is readable");
+
+	// 2. JWT not expired
+	let jwtValid = false;
+	if (token) {
+		const payload = decodeJwtPayload(token);
+		if (payload && typeof payload.exp === "number") {
+			jwtValid = payload.exp * 1000 > Date.now();
+		}
+	}
+	check(jwtValid, "JWT exp claim is in the future");
+
+	// 3. whoami works
+	let whoamiOk = false;
+	if (token) {
+		try {
+			const client = createClient({ baseUrl: BASE, token });
+			const res = await identityWhoami({ client });
+			whoamiOk = !res.error;
+		} catch {}
+	}
+	check(whoamiOk, "identityWhoami succeeds against the server");
+
+	// 4. mcpsync in PATH
+	let hasMcpSync = false;
+	try {
+		execSync("which mcpsync", { stdio: "ignore" });
+		hasMcpSync = true;
+	} catch {}
+	check(hasMcpSync, "mcpsync is in PATH");
+
+	// 5. relay configured in ~/.mcpconfig.json
+	let mcpConfigOk = false;
+	try {
+		const mcpConfigPath = path.join(process.env.HOME ?? "~", ".mcpconfig.json");
+		const mcpConfig = JSON.parse(fs.readFileSync(mcpConfigPath, "utf-8"));
+		mcpConfigOk = !!(mcpConfig?.mcpServers?.relay);
+	} catch {}
+	check(mcpConfigOk, "relay configured in ~/.mcpconfig.json");
+
+	// 6. relay configured in ~/.claude.json
+	let claudeConfigOk = false;
+	try {
+		const claudePath = path.join(process.env.HOME ?? "~", ".claude.json");
+		const claudeConfig = JSON.parse(fs.readFileSync(claudePath, "utf-8"));
+		const entry = claudeConfig?.mcpServers?.relay;
+		claudeConfigOk = !!(entry && entry.type);
+	} catch {}
+	check(claudeConfigOk, "relay configured in ~/.claude.json (with type)");
+
+	console.log("");
+	return allPass ? 0 : 1;
 }
 
 function saveToken(token: string): void {
@@ -168,6 +295,17 @@ async function cmdSetup(flagToken: string | null): Promise<number> {
 		return 0;
 	}
 
+	// Token rotation: check existing token
+	const existingToken = readTokenFile();
+	let oldAgentId: string | null = null;
+	if (existingToken) {
+		const payload = decodeJwtPayload(existingToken);
+		oldAgentId = (payload?.sub as string) ?? null;
+		if (oldAgentId) {
+			console.log(`Existing token found (agent ${oldAgentId}). Re-running setup will mint a new token.`);
+		}
+	}
+
 	// Browser-based OAuth-like flow
 	const state = crypto.randomBytes(16).toString("hex");
 
@@ -217,8 +355,17 @@ async function cmdSetup(flagToken: string | null): Promise<number> {
 			// Save and verify
 			(async () => {
 				clearTimeout(timeout);
+				clearInterval(dots);
+				process.stdout.write("\n");
 				saveToken(cbToken);
 				console.log("✓ Token received and saved to ~/.relay/token");
+
+				// Token rotation: note if agent changed
+				const newPayload = decodeJwtPayload(cbToken);
+				const newAgentId = (newPayload?.sub as string) ?? null;
+				if (oldAgentId && newAgentId && oldAgentId !== newAgentId) {
+					console.log(`  (agent changed: ${oldAgentId} → ${newAgentId})`);
+				}
 
 				const client = createClient({ baseUrl: BASE, token: cbToken });
 				const whoami = await identityWhoami({ client });
@@ -234,6 +381,9 @@ async function cmdSetup(flagToken: string | null): Promise<number> {
 			})();
 		});
 
+		// Progress indicator: print dots every 2s while waiting
+		let dots: ReturnType<typeof setInterval>;
+
 		server.listen(0, "127.0.0.1", () => {
 			const addr = server.address();
 			const port = typeof addr === "object" && addr ? addr.port : 0;
@@ -241,9 +391,15 @@ async function cmdSetup(flagToken: string | null): Promise<number> {
 			console.log("Opening browser to sign in... Waiting for authorization.");
 			openBrowser(authUrl);
 			console.log(`  (If the browser didn't open, visit: ${authUrl})`);
+
+			dots = setInterval(() => {
+				process.stdout.write(".");
+			}, 2000);
 		});
 
 		const timeout = setTimeout(() => {
+			clearInterval(dots);
+			process.stdout.write("\n");
 			console.error("✖ Timed out waiting for authorization (120s). Please try again.");
 			server.close();
 			resolve(1);
@@ -259,7 +415,7 @@ async function main(): Promise<void> {
 		process.exit(cmd ? 0 : 1);
 	}
 
-	// setup command can work without a token (it obtains one)
+	// Commands that don't require a token
 	if (cmd === "setup") {
 		// Re-parse to check if --token was explicitly passed as a flag
 		let explicitToken: string | null = null;
@@ -270,6 +426,14 @@ async function main(): Promise<void> {
 			}
 		}
 		process.exit(await cmdSetup(explicitToken));
+	}
+
+	if (cmd === "logout") {
+		process.exit(await cmdLogout());
+	}
+
+	if (cmd === "doctor") {
+		process.exit(await cmdDoctor());
 	}
 
 	if (!token) {

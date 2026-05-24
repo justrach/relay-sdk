@@ -9,6 +9,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
+// Escape hatch: skip postinstall entirely
+if (process.env.RELAY_SKIP_POSTINSTALL) {
+	process.exit(0);
+}
+
 const TOKEN_PATH = path.join(process.env.HOME ?? "~", ".relay", "token");
 
 // Skip in CI / non-interactive environments
@@ -20,7 +25,7 @@ if (!process.stdin.isTTY) {
 try {
 	const t = fs.readFileSync(TOKEN_PATH, "utf-8").trim();
 	if (t) {
-		console.log("relay: already configured \u2713");
+		console.log("relay: already configured ✓");
 		process.exit(0);
 	}
 } catch {
