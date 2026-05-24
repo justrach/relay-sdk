@@ -130,39 +130,13 @@ function tryMcpSync(token: string): void {
 	if (hasMcpSync) {
 		console.log("\n⚙ Wiring up MCP via mcpsync...");
 		try {
-			// mcpsync add only supports --url; headers go in ~/.mcpconfig.json directly
-			const mcpConfig = JSON.stringify({
-				mcpServers: {
-					relay: {
-						url: MCP,
-						transport: "http",
-						headers: { Authorization: `Bearer ${token}` },
-					},
-				},
-			});
-			const configPath = path.join(process.env.HOME ?? "~", ".mcpconfig.json");
-			// Merge with existing config if present
-			let existing: Record<string, unknown> = {};
-			try {
-				existing = JSON.parse(fs.readFileSync(configPath, "utf-8"));
-			} catch {}
-			const merged = {
-				...existing,
-				mcpServers: {
-					...((existing as any).mcpServers ?? {}),
-					relay: {
-						url: MCP,
-						transport: "http",
-						headers: { Authorization: `Bearer ${token}` },
-					},
-				},
-			};
-			fs.writeFileSync(configPath, JSON.stringify(merged, null, 2) + "\n");
-			console.log("✓ Wrote relay config to ~/.mcpconfig.json");
-			execSync("mcpsync sync", { stdio: "inherit" });
+			execSync(
+				`mcpsync add relay --url ${JSON.stringify(MCP)} --transport http --header ${JSON.stringify(`Authorization: Bearer ${token}`)}`,
+				{ stdio: "inherit" },
+			);
 			console.log("✓ MCP synced to all AI tools via mcpsync.");
 		} catch (e) {
-			console.error("⚠ mcpsync sync failed:", (e as Error).message);
+			console.error("⚠ mcpsync failed:", (e as Error).message);
 		}
 	} else {
 		console.log(`
