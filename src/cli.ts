@@ -130,26 +130,50 @@ function tryMcpSync(token: string): void {
 	if (hasMcpSync) {
 		console.log("\n⚙ Wiring up MCP via mcpsync...");
 		try {
-			execSync(
-				`mcpsync add relay --url ${JSON.stringify(MCP)} --header ${JSON.stringify(`Authorization: Bearer ${token}`)}`,
-				{ stdio: "inherit" },
-			);
+			// mcpsync add only supports --url; headers go in ~/.mcpconfig.json directly
+			const mcpConfig = JSON.stringify({
+				mcpServers: {
+					relay: {
+						url: MCP,
+						transport: "http",
+						headers: { Authorization: `Bearer ${token}` },
+					},
+				},
+			});
+			const configPath = path.join(process.env.HOME ?? "~", ".mcpconfig.json");
+			// Merge with existing config if present
+			let existing: Record<string, unknown> = {};
+			try {
+				existing = JSON.parse(fs.readFileSync(configPath, "utf-8"));
+			} catch {}
+			const merged = {
+				...existing,
+				mcpServers: {
+					...((existing as any).mcpServers ?? {}),
+					relay: {
+						url: MCP,
+						transport: "http",
+						headers: { Authorization: `Bearer ${token}` },
+					},
+				},
+			};
+			fs.writeFileSync(configPath, JSON.stringify(merged, null, 2) + "\n");
+			console.log("✓ Wrote relay config to ~/.mcpconfig.json");
 			execSync("mcpsync sync", { stdio: "inherit" });
-			console.log("✓ MCP wired up via mcpsync.");
+			console.log("✓ MCP synced to all AI tools via mcpsync.");
 		} catch (e) {
-			console.error("⚠ mcpsync failed:", (e as Error).message);
+			console.error("⚠ mcpsync sync failed:", (e as Error).message);
 		}
 	} else {
 		console.log(`
-To wire up MCP for Claude Code, either:
+To wire up MCP across all AI tools, install mcpsync:
 
-  1. Install mcpsync and run:
-     curl -fsSL https://mcpsync.codegraff.com | bash
-     mcpsync add relay --url ${MCP} --header "Authorization: Bearer ${token}"
-     mcpsync sync
+  curl -fsSL https://mcpsync.codegraff.com | bash
+  relay setup   # re-run to auto-sync
 
-  2. Or run manually:
-     relay mcp --token ${token} | sh
+Or wire up Claude Code only:
+
+  relay mcp | sh
 `);
 	}
 }
