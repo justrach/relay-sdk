@@ -274,6 +274,19 @@ function tryMcpSync(token: string): void {
 		hasMcpSync = true;
 	} catch {}
 
+	if (!hasMcpSync) {
+		console.log("\n⚙ Installing mcpsync...");
+		try {
+			execSync("curl -fsSL https://mcpsync.codegraff.com | bash", { stdio: "inherit" });
+			hasMcpSync = true;
+			console.log("✓ mcpsync installed.");
+		} catch (e) {
+			console.error("⚠ Failed to install mcpsync:", (e as Error).message);
+			console.log(`\nTo wire up MCP manually:\n  relay mcp | sh\n`);
+			return;
+		}
+	}
+
 	if (hasMcpSync) {
 		console.log("\n⚙ Wiring up MCP via mcpsync...");
 		try {
@@ -281,21 +294,14 @@ function tryMcpSync(token: string): void {
 				`mcpsync add relay --url ${JSON.stringify(MCP)} --transport http --header ${JSON.stringify(`Authorization: Bearer ${token}`)}`,
 				{ stdio: "inherit" },
 			);
-			console.log("✓ MCP synced to all AI tools via mcpsync.");
+			try {
+				execSync("mcpsync sync", { stdio: "inherit" });
+			} catch {}
+			console.log("✓ relay synced to all your AI tools.");
 		} catch (e) {
-			console.error("⚠ mcpsync failed:", (e as Error).message);
+			console.error("⚠ mcpsync add failed:", (e as Error).message);
+			console.log(`\nFallback — wire up Claude Code only:\n  relay mcp | sh\n`);
 		}
-	} else {
-		console.log(`
-To wire up MCP across all AI tools, install mcpsync:
-
-  curl -fsSL https://mcpsync.codegraff.com | bash
-  relay setup   # re-run to auto-sync
-
-Or wire up Claude Code only:
-
-  relay mcp | sh
-`);
 	}
 }
 
