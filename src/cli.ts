@@ -6,7 +6,7 @@
  * Usage:
  *   relay setup  [--token <t>]     # authenticate via browser or save a token
  *   relay whoami [--token <t>]     # check the token resolves to an Identity
- *   relay mcp    [--token <t>]     # print the `claude mcp add` snippet
+ *   relay mcp    [--token <t>]     # print a Claude Code MCP setup command (pipe to sh to apply)
  *   relay logout                   # delete token and revoke agent
  *   relay doctor                   # run diagnostics
  *
@@ -27,6 +27,8 @@ const MCP = process.env.RELAY_MCP_URL ?? "https://relay.codegraff.com/api/mcp";
 const AUTH_URL = "https://relay.codegraff.com/app/cli-auth";
 const TOKEN_DIR = path.join(process.env.HOME ?? "~", ".relay");
 const TOKEN_PATH = path.join(TOKEN_DIR, "token");
+
+const VERSION = "0.3.0";
 
 function readTokenFile(): string | null {
 	try {
@@ -82,7 +84,7 @@ function printHelp(): void {
 Usage:
   relay setup  [--token <t>]   Authenticate via browser (or save a provided token)
   relay whoami [--token <t>]   Resolve the token to an Identity and print it
-  relay mcp    [--token <t>]   Print a 'claude mcp add' snippet for this token
+  relay mcp    [--token <t>]   Print a Claude Code MCP setup command (pipe to sh to apply)
   relay logout                 Delete token and revoke the agent
   relay doctor                 Run diagnostics and check configuration
 
@@ -100,14 +102,26 @@ Environment:
 `);
 }
 
-async function cmdWhoami(token: string): Promise<number> {
+async function cmdWhoami(token: string, jsonOutput: boolean): Promise<number> {
 	const client = createClient({ baseUrl: BASE, token });
 	const res = await identityWhoami({ client });
 	if (res.error) {
 		console.error("✖ whoami failed:", JSON.stringify(res.error, null, 2));
 		return 1;
 	}
-	console.log(JSON.stringify(res.data, null, 2));
+	if (jsonOutput) {
+		console.log(JSON.stringify(res.data, null, 2));
+	} else {
+		const d = res.data as Record<string, unknown>;
+		const id = (d.agentId ?? d.id ?? d.sub ?? "unknown") as string;
+		const org = (d.orgId ?? d.org ?? "") as string;
+		const kind = (d.kind ?? d.type ?? "") as string;
+		const scopes = Array.isArray(d.scopes) ? (d.scopes as string[]).join(", ") : (d.scopes ?? "") as string;
+		console.log(`Signed in as agent ${id}`);
+		if (org) console.log(`  org:    ${org}`);
+		if (kind) console.log(`  kind:   ${kind}`);
+		if (scopes) console.log(`  scopes: ${scopes}`);
+	}
 	return 0;
 }
 
@@ -174,6 +188,7 @@ async function cmdDoctor(): Promise<number> {
 	// 1. Token file exists
 	const token = readTokenFile();
 	check(token !== null, "~/.relay/token exists and is readable");
+	if (!token) console.log("    → Run: relay setup");
 
 	// 2. JWT not expired
 	let jwtValid = false;
@@ -184,6 +199,7 @@ async function cmdDoctor(): Promise<number> {
 		}
 	}
 	check(jwtValid, "JWT exp claim is in the future");
+	if (!jwtValid && token) console.log("    → Run: relay setup (token expired)");
 
 	// 3. whoami works
 	let whoamiOk = false;
@@ -195,6 +211,7 @@ async function cmdDoctor(): Promise<number> {
 		} catch {}
 	}
 	check(whoamiOk, "identityWhoami succeeds against the server");
+	if (!whoamiOk && token) console.log("    → Check network or run: relay setup");
 
 	// 4. mcpsync in PATH
 	let hasMcpSync = false;
@@ -203,6 +220,7 @@ async function cmdDoctor(): Promise<number> {
 		hasMcpSync = true;
 	} catch {}
 	check(hasMcpSync, "mcpsync is in PATH");
+	if (!hasMcpSync) console.log("    → Install: curl -fsSL https://mcpsync.codegraff.com | bash");
 
 	// 5. relay configured in ~/.mcpconfig.json
 	let mcpConfigOk = false;
@@ -212,6 +230,7 @@ async function cmdDoctor(): Promise<number> {
 		mcpConfigOk = !!(mcpConfig?.mcpServers?.relay);
 	} catch {}
 	check(mcpConfigOk, "relay configured in ~/.mcpconfig.json");
+	if (!mcpConfigOk) console.log("    → Run: relay setup (will auto-configure mcpsync)");
 
 	// 6. relay configured in ~/.claude.json
 	let claudeConfigOk = false;
@@ -222,6 +241,7 @@ async function cmdDoctor(): Promise<number> {
 		claudeConfigOk = !!(entry && entry.type);
 	} catch {}
 	check(claudeConfigOk, "relay configured in ~/.claude.json (with type)");
+	if (!claudeConfigOk) console.log("    → Run: relay mcp | sh");
 
 	console.log("");
 	return allPass ? 0 : 1;
@@ -408,6 +428,12 @@ async function cmdSetup(flagToken: string | null): Promise<number> {
 }
 
 async function main(): Promise<void> {
+	// Handle --version / -V before anything else
+	if (process.argv.includes("--version") || process.argv.includes("-V")) {
+		console.log(VERSION);
+		process.exit(0);
+	}
+
 	const { cmd, token, help } = parseArgs(process.argv);
 
 	if (help || !cmd) {
@@ -444,7 +470,7 @@ async function main(): Promise<void> {
 
 	switch (cmd) {
 		case "whoami":
-			process.exit(await cmdWhoami(token));
+			process.exit(await cmdWhoami(token, process.argv.includes("--json")));
 		// biome-ignore lint/suspicious/noFallthroughSwitchClause: handled by exit
 		case "mcp":
 			process.exit(cmdMcp(token));
