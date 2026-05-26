@@ -28,7 +28,7 @@ const AUTH_URL = "https://relay.codegraff.com/app/cli-auth";
 const TOKEN_DIR = path.join(process.env.HOME ?? "~", ".relay");
 const TOKEN_PATH = path.join(TOKEN_DIR, "token");
 
-const VERSION = "0.3.0";
+const VERSION = "0.3.3";
 
 function readTokenFile(): string | null {
 	try {
@@ -275,15 +275,14 @@ function tryMcpSync(token: string): void {
 	} catch {}
 
 	if (!hasMcpSync) {
-		console.log("\n⚙ Installing mcpsync...");
-		try {
-			execSync("curl -fsSL https://mcpsync.codegraff.com | bash", { stdio: "inherit" });
-			hasMcpSync = true;
-			console.log("✓ mcpsync installed.");
-		} catch (e) {
-			console.error("⚠ Failed to install mcpsync:", (e as Error).message);
-			console.log(`\nTo wire up MCP manually:\n  relay mcp | sh\n`);
-			return;
+		hasMcpSync = installOrUpgradeMcpSync();
+	} else {
+		// Binary exists — but it may be too old to understand the flags we need (pre-0.0.2).
+		const ver = getMcpSyncVersion();
+		if (mcpSyncVersionTooOld(ver)) {
+			console.log(`\n⚠ Your mcpsync (${ver ?? "unknown version"}) is too old for --transport http.`);
+			console.log("  Upgrading via the official installer...");
+			hasMcpSync = installOrUpgradeMcpSync();
 		}
 	}
 
@@ -299,9 +298,52 @@ function tryMcpSync(token: string): void {
 			} catch {}
 			console.log("✓ relay synced to all your AI tools.");
 		} catch (e) {
-			console.error("⚠ mcpsync add failed:", (e as Error).message);
+			const msg = (e as Error).message || String(e);
+			console.error("⚠ mcpsync add failed:", msg);
+			if (msg.includes("Unknown flag") && msg.includes("transport")) {
+				console.log("\n  Your installed mcpsync does not understand --transport.\n  Please upgrade it (curl -fsSL https://mcpsync.codegraff.com | bash), then re-run: relay setup\n");
+			}
 			console.log(`\nFallback — wire up Claude Code only:\n  relay mcp | sh\n`);
 		}
+	}
+}
+
+/** Probe the installed mcpsync version (if any). Returns e.g. "0.0.4" or null. */
+function getMcpSyncVersion(): string | null {
+	try {
+		const out = execSync("mcpsync --version", {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+		}).trim();
+		const m = out.match(/(\d+\.\d+\.\d+)/);
+		return m ? m[1] : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Returns true if the detected version is known to be too old for --transport http + --header. */
+function mcpSyncVersionTooOld(ver: string | null): boolean {
+	if (!ver) return true;
+	const parts = ver.split(".").map((n) => parseInt(n, 10));
+	const [maj = 0, min = 0, pat = 0] = parts;
+	// First version with --transport / --header was 0.0.2 (May 2026).
+	if (maj === 0 && min === 0 && pat < 2) return true;
+	return false;
+}
+
+/** Shared install/upgrade routine (used for both missing and too-old cases).
+ *  Returns whether we now have a usable mcpsync.
+ */
+function installOrUpgradeMcpSync(): boolean {
+	try {
+		execSync("curl -fsSL https://mcpsync.codegraff.com | bash", { stdio: "inherit" });
+		console.log("✓ mcpsync installed / upgraded.");
+		return true;
+	} catch (e) {
+		console.error("⚠ Failed to install/upgrade mcpsync:", (e as Error).message);
+		console.log(`\nTo wire up MCP manually:\n  relay mcp | sh\n`);
+		return false;
 	}
 }
 
