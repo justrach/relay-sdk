@@ -28,7 +28,7 @@ const AUTH_URL = "https://relay.codegraff.com/app/cli-auth";
 const TOKEN_DIR = path.join(process.env.HOME ?? "~", ".relay");
 const TOKEN_PATH = path.join(TOKEN_DIR, "token");
 
-const VERSION = "0.3.3";
+const VERSION = "0.3.4";
 
 function readTokenFile(): string | null {
 	try {
@@ -264,6 +264,23 @@ function openBrowser(url: string): void {
 		}
 	} catch {
 		console.log(`  Open this URL manually: ${url}`);
+	}
+}
+
+/** Resolve the concrete `mcpsync` binary (full path) that `which` finds.
+ *  This is the key hardening against machines that have multiple versions of
+ *  mcpsync in $PATH (the exact situation that caused the original --transport
+ *  failures even after the 0.3.3 guard).
+ */
+function resolveMcpSyncBin(): string | null {
+	try {
+		const p = execSync("which mcpsync", {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+		}).trim();
+		return p || null;
+	} catch {
+		return null;
 	}
 }
 
