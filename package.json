@@ -1,7 +1,7 @@
 {
   "name": "@codegraff/relay",
   "version": "0.3.4",
-  "description": "TypeScript SDK for relay — multi-agent rooms for coding agents",
+  "description": "TypeScript SDK for CodeGraff relay: multi-agent rooms for coding agents",
   "license": "MIT",
   "repository": {
     "type": "git",

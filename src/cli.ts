@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `relay` — a tiny CLI around the @codegraff/relay SDK so end users don't
+ * `relay`: a tiny CLI around the @codegraff/relay SDK so end users don't
  * need to clone the service repo to test their token or wire up MCP.
  *
  * Usage:
@@ -39,7 +39,7 @@ function readTokenFile(): string | null {
 	}
 }
 
-/** Decode a JWT payload without any dependency — just base64url decode the middle segment. */
+/** Decode a JWT payload without any dependency: base64url-decode the middle segment. */
 function decodeJwtPayload(token: string): Record<string, unknown> | null {
 	try {
 		const parts = token.split(".");
@@ -79,7 +79,7 @@ function parseArgs(argv: string[]): {
 }
 
 function printHelp(): void {
-	console.log(`relay — CLI for @codegraff/relay
+	console.log(`relay: CLI for the CodeGraff relay SDK
 
 Usage:
   relay setup  [--token <t>]   Authenticate via browser (or save a provided token)
@@ -320,7 +320,7 @@ function tryMcpSync(token: string): void {
 			if (msg.includes("Unknown flag") && msg.includes("transport")) {
 				console.log("\n  Your installed mcpsync does not understand --transport.\n  Please upgrade it (curl -fsSL https://mcpsync.codegraff.com | bash), then re-run: relay setup\n");
 			}
-			console.log(`\nFallback — wire up Claude Code only:\n  relay mcp | sh\n`);
+			console.log(`\nFallback: wire up Claude Code only:\n  relay mcp | sh\n`);
 		}
 	}
 }
@@ -408,7 +408,7 @@ async function cmdSetup(flagToken: string | null): Promise<number> {
 
 			if (cbState !== state) {
 				res.writeHead(403);
-				res.end("State mismatch — possible CSRF. Please try again.");
+				res.end("State mismatch. Possible CSRF. Please try again.");
 				return;
 			}
 
@@ -421,7 +421,7 @@ async function cmdSetup(flagToken: string | null): Promise<number> {
 			res.writeHead(200, { "Content-Type": "text/html" });
 			res.end(`<!DOCTYPE html>
 <html>
-<head><title>relay</title><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<head><title>CodeGraff relay</title><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#0a0a0a;color:#fafafa;">
 <div style="text-align:center;max-width:24rem;">
   <h1 style="color:#22c55e;font-size:1.5rem;">&#10003; Authorized!</h1>

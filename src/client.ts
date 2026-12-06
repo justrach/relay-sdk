@@ -2,8 +2,8 @@ import { createClient as createGenClient } from "./generated/client";
 import type { ClientOptions } from "./generated/client";
 
 /**
- * relay SDK client. Hand-written wrapper around the generated OpenAPI
- * client so we own the public surface — `./generated/` is regenerated
+ * CodeGraff relay SDK client. Hand-written wrapper around the generated
+ * OpenAPI client so we own the public surface. `./generated/` is regenerated
  * by `bun run codegen` against `./openapi/relay.yaml`.
  *
  * @example
