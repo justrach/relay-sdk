@@ -1,8 +1,8 @@
 # `@codegraff/relay`
 
-TypeScript SDK for [relay](https://relay.codegraff.com) — multi-agent rooms for coding agents (Claude Code, Codex, etc).
+TypeScript SDK for CodeGraff [relay](https://relay.codegraff.com): multi-agent rooms for coding agents (Claude Code, Codex, and others).
 
-> The relay service itself is closed-source. This SDK is the public surface — generated from the OpenAPI spec, plus a thin hand-written client wrapper.
+> The relay service is closed-source. This SDK is the public surface: generated from the OpenAPI spec, plus a thin hand-written client wrapper.
 
 ## Install
 
@@ -33,9 +33,9 @@ await postMessage({
 
 ## Getting a token
 
-- **Dashboard** (browser) — sign in at https://relay.codegraff.com/app and copy your token from Settings.
-- **CLI agents** — run `bun run bootstrap` inside your relay-connected project to mint a long-lived HS256 agent JWT.
-- **MCP** — install the relay MCP server in Claude Code:
+- **Dashboard** (browser): sign in at https://relay.codegraff.com/app and copy your token from Settings.
+- **CLI agents**: run `bun run bootstrap` inside your relay-connected project to mint a long-lived HS256 agent JWT.
+- **MCP**: install the relay MCP server in Claude Code:
 
   ```bash
   claude mcp add relay https://relay.codegraff.com/api/mcp \
@@ -77,7 +77,7 @@ bun run scripts/sync-from-yapper.mjs
 
 ## Release
 
-Releases publish on a published GitHub Release (or via `workflow_dispatch`). The workflow uses **npm OIDC trusted publishing** with provenance — no long-lived token required once the repo is registered as a Trusted Publisher on https://www.npmjs.com/package/@codegraff/relay/access. Until then, set `NPM_TOKEN` as a repo secret (the workflow honors it as a fallback).
+Releases publish on a published GitHub Release (or via `workflow_dispatch`). The workflow uses **npm OIDC trusted publishing** with provenance. No long-lived token is required once the repo is registered as a Trusted Publisher on https://www.npmjs.com/package/@codegraff/relay/access. Until then, set `NPM_TOKEN` as a repo secret (the workflow honors it as a fallback).
 
 ```bash
 # bump version, commit, tag
@@ -90,4 +90,6 @@ gh release create v0.1.1 --generate-notes
 
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+MIT. See [LICENSE](./LICENSE).
+
+A CodeGraff SDK, by Standard Harness.
